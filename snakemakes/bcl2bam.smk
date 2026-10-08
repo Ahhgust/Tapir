@@ -1,7 +1,7 @@
 import glob, os, sys, re, time, gzip
 import GenomixHelper
 
-VERSION=0.321
+VERSION=0.322
 # See CHANGELOG.md for all changes
 
 ROOT=os.path.abspath(  os.path.join(workflow.current_basedir, ".."))
@@ -379,7 +379,7 @@ def gather_all_reports(wildcards):
         files.extend( \
             expand("{outdir}/Sample_Data/{dirname}/{rundir}/Reports/{samplename}.la.md.{suffix}", \
             outdir=wildcards.outdir, rundir=wildcards.rundir, dirname=samp, samplename=samp,\
-            suffix=["bqsr.demix.summary", "r1_fastqc.zip", "flagstat", "samstats.cov"])) # bqsr plots summary removed; isn't always made; as samtools.cov file is made from the bqsr bam, the la.md.bqsr bam file is made, which is what we actually need
+            suffix=["bqsr.demix.summary", "bqsr.sylph_summary", "r1_fastqc.zip", "flagstat", "samstats.cov"])) # bqsr plots summary removed; isn't always made; as samtools.cov file is made from the bqsr bam, the la.md.bqsr bam file is made, which is what we actually need
             #mixure analysis, fastqc, samtools flagstat, samstats (coverage estimate), and bqsr-post hoc summary
 
             
@@ -636,6 +636,41 @@ rule merge_and_leftalign_bams:
         inputs_all= " ".join(["-I " + repr(i) for i in input])
         shell("{params.binary} --java-options {config[gatkParams][javaoptions]} LeftAlignIndels --verbosity ERROR --QUIET true -R {params.ref} {inputs_all} -O {output.bam} &> {log}")   
 
+# metagenomic profiling with Sylph
+# added 10/8/2026
+# See https://sylph-docs.github.io/pre%E2%80%90built-databases/#database-descriptions
+# This is run in a way that is morally equivalent to using just read1 of the FASTQs.
+# using the BAM is handy in that the fastqs are already merged AND
+# you can remove certain nasties first.
+rule metagenomic_profile_sylph:
+    input:
+        "{outdir}/Sample_Data/{dirname}/{rundir}/Bams/{samplename}.la.md.bqsr.bam"
+    output: "{outdir}/Sample_Data/{dirname}/{rundir}/Reports/{samplename}.la.md.bqsr.sylph_profile"
+    params:
+        binary=GX.getBinary("sylph"),
+        sylphdb=GX.getParam("sylph", "db"),
+        sylphparams=GX.getParam("sylph", "profileparams"), 
+        samtools=samtools,
+        samflags=GX.getParam("sylph", "samflags")
+    log:
+        "{outdir}/Sample_Data/{dirname}/{rundir}/Logs/{samplename}.sylph_profile.log"  
+    shell:
+        "({params.samtools} view {params.samflags} -u {input} | \
+        {params.samtools} fastq -1 /dev/stdout -2 /dev/null -0 /dev/null - | \
+        {params.binary} profile {params.sylphdb} {params.sylphparams} -r /dev/stdin > {output} ) 2> {log}"
+
+
+rule summarize_sylph:
+    input:
+        "{outdir}/Sample_Data/{dirname}/{rundir}/Reports/{samplename}.la.md.bqsr.sylph_profile"
+    output: "{outdir}/Sample_Data/{dirname}/{rundir}/Reports/{samplename}.la.md.bqsr.sylph_summary"
+    log:
+        "{outdir}/Sample_Data/{dirname}/{rundir}/Logs/{samplename}.sylph_summary.log"  
+    shell:
+        """
+        echo -ne "PercentMicrobial\t" > {output}
+        cut -f4 {input} | awk '{{sum += $1}} END {{print sum}}' >> {output} 2> {log}
+        """
 
 
 rule markdup_bams:

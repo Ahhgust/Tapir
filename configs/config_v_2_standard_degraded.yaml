@@ -1,5 +1,7 @@
 Version: "v.23"
 # Changelog:
+# 10/2026
+# added Sylph parameters
 # 3/2026
 # Changed default filters (GLIMPSE) from BF300 to GP99, BF100
 # This is per Meng Huang's upcoming FSI:G paper.
@@ -176,6 +178,14 @@ glimpse2Params:
     reference_database_prefix: "resources/split/2.0"
     reference_database_prefix_chrX: "resources/chrX/glimpse2/reference_panel/split/2.0"
     threads: 40
+
+sylphParams:
+    binary: "bin/sylph"
+    samflags: "-F 2944 -e 'length(seq) > 39'" # ignore read 2, secondary/sup alignments, failed QC ; (keeps PCR dupes!) plus reads only 40bp plus (see also samtoolsParams)
+    db: "resources/gtdb-r232-c200-dbv2.syl2db"
+    profileparams: "-u" # includes unknown (in our case human) sequences when estimating abundance (otherwise everything always totals to 100%!) 
+    
+    
 
 samstatsParams:
     binary: "bin/samStats.py" # uses the panel; computes stats at the sites in the panel; includes coverage/breadth/template lengths, read lengths

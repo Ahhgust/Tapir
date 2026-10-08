@@ -1,5 +1,7 @@
-Version: "v.22"
+Version: "v.23"
 # Changelog:
+# 10/2026
+# added Sylph parameters
 # 10/2025
 # added BAM filtering (samtools view) AND ability to add BWA mem parameters
 # 09/2024
@@ -175,6 +177,14 @@ glimpse2Params:
     reference_database_prefix_chrX: "resources/chrX/glimpse2/reference_panel/split/2.0"
     threads: 40
 
+sylphParams:
+    binary: "bin/sylph"
+    samflags: "-F 2944 -e 'length(seq) > 39'" # ignore read 2, secondary/sup alignments, failed QC ; (keeps PCR dupes!) plus reads only 40bp plus (see also samtoolsParams)
+    db: "resources/gtdb-r232-c200-dbv2.syl2db"
+    profileparams: "-u" # includes unknown (in our case human) sequences when estimating abundance (otherwise everything always totals to 100%!) 
+    
+  
+
 samstatsParams:
     binary: "bin/samStats.py" # uses the panel; computes stats at the sites in the panel; includes coverage/breadth/template lengths, read lengths
     panel: "resources/gsa_24v3-0_A2.GRCh38.rand10k.bed"
@@ -196,7 +206,7 @@ bcf223andmeParams:
     annotationsfile: "resources/hgdp1kgp_autos_sites.filtered.SNV_INDEL.phased.shapeit5.unrelateds.nopp.gnomad3_1_2anno.hg19.vcf.gz" # population allele frequencies (hg19) come 
     annotations: "AF_nfe,AF_fin,AF_afr,AF_ami,AF_eas,AF_sas,AF_amr,AF_asj,AF_mid" # add allele frequency information the the following populations.
     bcffilt: "" # only used when making the "SNP" files. Additional arguments to bcftools can be placed here.
-    glimpse2: "-x -b 1.7 -p 0.99" # (bcf223andme.py) filters for glimpse2; Include the X; Bayes Factor > 1.7; Genotype Posterior > 0.99
+    glimpse2: "-x -b 100 -p 0.99" # (bcf223andme.py) filters for glimpse2; Include the X; Bayes Factor > 100; Genotype Posterior > 0.99
     bcftools: "-x -q 20" # (bcf223andme.py)  filters for bcftools; Include the X; Genotype quality >= 20
     
     

@@ -1,6 +1,12 @@
 # Changelog
+### Beta changes (post-publication)	
+# V0.322
+10/8/2026
+Added metagenomic profiling with Sylph (https://github.com/bluenote-1577/sylph)
+At present, profiling is applied to the post-bqsr bam, but including unmapped reads (as part of bcl2bam)
+In the interim, download the following to $TAPIR/resources:
+wget 'http://faust.compbio.cs.cmu.edu/sylph-stuff/gtdb-r232-c200-dbv2.syl2db'
 	
-### Beta changes (post-publication)
 # V0.321
 9/10/2026
 Added the return on investment (ROI), as found in GATK's mark duplicates

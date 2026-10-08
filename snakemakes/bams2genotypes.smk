@@ -1,7 +1,7 @@
 import glob, os, sys, re, time, gzip
 import GenomixHelper
 
-VERSION=0.321
+VERSION=0.322
 # Changelog:
 # See CHANGELOG.md for all changes
 
