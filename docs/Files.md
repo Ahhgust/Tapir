@@ -224,14 +224,25 @@ See [link](https://gatk.broadinstitute.org/hc/en-us/articles/360037591931-Estima
 Note, this implementation assumes that all duplicate reads arise from PCR, while the incredibly slow Picard version tries to separate those variables. <br>
 In practice, the value provided shouldn't be taken at face value, but it does tell you a lot about if it's worth it to re-sequence that library again.
 
-### Demix
+### Demix (v0.15)
 
-Refers to Demixtify (v1). In brief, demixtify assesses two hypotheses: the sample is a DNA mixture (2 unknown persons) versus single source sample (1 unknown).
+Demix v0.15 is backwards compatible with v0.10 (see below). v0.15 adds a theta correction; this is applied to a carefully curated set of low FST (high MAF) markers. <br>
+In practical terms, v.15 estimates the mixture proportion (MP); and it provides an upper- and lower-bound on this estimate. <br> If you're wondering why this matters, consider this:
+If we have little data, we might not be able to confidently say that the sample is single source (using a likelihood ratio *test*).
+But, we might be able to say that a sample's MP is between 0% (lower-bound) and 1% (upper-bound; both with 99% confidence). <br>
+In practice, a 1% mixture ought to genotype essentially like a single source sample.<br>
+In a broader since, v0.15 lets you break a sample into three categories: single source (high confidence; upper-bound MP < 0.5%); a mixture (high confidence; lower-bound MP >=0.5%) and ambiguous (the CI includes zero and nonzero values).
+For genotyping, we care less about *if* the sample is a mixture, and more about *if* the sample can be accurately genotyped (for the major). 
+For example, if your developemental validation suggests that a 5% mixture genotypes just fine, then perhaps "passing" samples with a MP upper-bound <=5% is an appropriate protocol.
+
+### Demix (v0.1 ; deprecated)
+
+Refers to Demixtify (v.1). In brief, demixtify assesses two hypotheses: the sample is a DNA mixture (2 unknown persons) versus single source sample (1 unknown).
 It estimates the two corresponding likelihoods using the biallelic SNVs found in: `$TAPIR/resources/GSA-24v3-0_A2.hg38.gnomadannos.autos.sites2include.justafs.vcf.gz`) 
 Demixtify is available on (my) github: [Link](https://github.com/Ahhgust/Demixtify)
 The file formats are described [Here](https://github.com/Ahhgust/Demixtify/blob/main/MFfile.md)
 <br>
-Note, Tapir uses V1 of Demixtify. It is only used for mixture identification, not deconvolution.
+Note, Tapir uses V.1 of Demixtify. It is only used for mixture identification, not deconvolution.
 <br>
 In practice, we find that testing the two stated hypotheses is sufficient; eg, 3 person mixtures are still much more likely under the two (versus) one contributor hypothesis.
 <br>
@@ -272,6 +283,32 @@ We use the following interpretation scheme:
 **Sequence error** <br>
 Demixtify also estimates the sequence error rate based on the prevalence of alleles other than the two potential alleles (e.g., at C/T sites, Demixtify will tabulate the fraction of G and A alleles to estimate an overall rate of error).
 <br>A high sequence error rate can be indicative of real problems; e.g., runs with poor phasing/prephasing. If there is *bias* in which alleles arise (ie, most tools assume that sequence error is uniform; when this assumption is violated that is a kind of bias), then some of your downstream tools may misbehave. BQSR fixes some of these issues, but not all. 
+
+
+### Metagenomic profiling
+
+We use Sylph [External Link](https://sylph-docs.github.io/) to perform metagenomic profiling.
+Sylph is both ultrafast and precise (their words!). However WGS data are big, even for Sylph.
+As is common in the metagenomic profiling literature, we use the BAM files (aligned to hg38) to remove
+what the microbiologists would call "human contamination". <br>
+Since we care (a lot) about what fraction of the sample is microbial, we apply two sets of filters:
+One gives us viable reads (ie, not just adapter dimers) (in the config: `filter_viable`, `V`)
+and to reduce the computation burden, we pass Sylph `viable` reads that either do not map, or that map poorly (config: `filtered_assessed`, `A`)
+ note that we by default use the same filters to remove bacterial/microbial content, and in practice, the `A` filter works quite well. 
+We then ask Sylph to assess the microbial content (with `--estimate-unknown`, which ensures that the microbial fraction need not sum to 1.0), from which we take the sum (`S`)
+<br>
+We report V, A and S (sylph_summary) as:
+```
+UnnormalizedPercentMicrobial S
+AssessedReadCount A
+ViableReadCount V
+```
+A sensible estimator of microbial content is: S * (A/V)
+<br>
+which assumes that all reads NOT passed to Sylph are indeed human, or they fail basic QC
+<br>
+We also supply a sylph-compatible digest of the hg38 reference genome; I do not recommend using it, however, as runtimes go from minutes to perhaps days when you use it.
+Likewise, by default, we consider both a bacterial database (gtdb-r232-c200-dbv2.syl2db) and a fungal database (gtdb-r232-c200-dbv2.syl2db). Both are provided by the Sylph authors. Last, the pipeline only passes read1 to Sylph (as I have doubts that it treats overlapping read pairs correctly). Note that sylph itself heavily downsamples the input, so again, I see this as a non-issue.
 
 ### Snpsummary
 

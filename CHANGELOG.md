@@ -1,6 +1,23 @@
 # Changelog
-### Beta changes (post-publication)	
-# V0.322
+	### Beta changes (post-publication)
+# V0.324
+12/2026
+- leeHom support
+  -  Read merging with leeHom is now supported.
+  -  Files marked as temp() (so as to reduce memory)
+  -  Minimal compression (for speedup)
+  -  By default, the new AVX-enabled version is used.
+# V0.323
+11/15-16/2026
+- Added support for Arbos bioscis' Compass 1.2M SNP assay (v1)!
+  - See the associated config file.
+- Insodoing, I also generalized how biological sex is estimated (it is now configurable)
+11/13/2026
+- Add metagenomic profiling to Final_Reports/
+- Updates to samstats; made consistent with read filtering (qlen and soft clipping) and increased from 10k to 586624 autosomal markers (we need more than means, which means we need more snps!)
+# V0.322	
+10/12/2026
+Fine-tuned metagenomic profiling.
 10/8/2026
 Added metagenomic profiling with Sylph (https://github.com/bluenote-1577/sylph)
 At present, profiling is applied to the post-bqsr bam, but including unmapped reads (as part of bcl2bam)

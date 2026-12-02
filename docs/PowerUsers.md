@@ -22,12 +22,24 @@ In practice, Tapir simply runs a bunch of UNIX command in a particular order. By
 | DeepVariant | | --model_type=WGS | Available in Tapir; makes VCFs/gVCFs only (no 23andme files) |
 | Demixtify  | |  | Estimates the mixture proportion and likelihoods for the single-source vs two person mixture hypothesis using 586,670 autosomal SNPs from the GSA panel. |
 | samstats.py* | | | Estimates the mean read depth (an estimate of coverage) and related statistics using the GSA10K panel |
-| bcf223andme.py** | | BCFtools input: -x -q 20 GLIMPSE input: -x -b 1.7 -p 0.99| Prefiltered with bcftools view -e "INFO/OriginalContig!=CHROM" And bcftools norm -m+ |
+| bcf223andme.py** | | BCFtools input: -x -q 20 GLIMPSE input: -x -b 100 -p 0.99| Prefiltered with bcftools view -e "INFO/OriginalContig!=CHROM" And bcftools norm -m+ |
 *Custom software
 
 Note flags affecting threading/multiprocessing/compression are not listed above. That information can be gleaned from the config.yaml file, however.
 
 A more complete set of flags are found in the config.yaml files (defaults to: $TAPIR/snakemakes/config_v_2_standard.yaml.)
+
+## Targeted assays
+Large targeted assays (~millions of SNPs) should largely work "out of the box" <br>
+The only issue is how Tapir estimates sex (really, the ploidy of the X chromosome). By default, it assumes equal efficiency between the X and the autosomes (A). <br>
+### Compass 1.2M (v1)
+See: https://arborbiosci.com/products/targeted-ngs/mybaits-compass-1-2m-snp-kit/
+Please use the `compass_1point2M` config file! <br>
+At present, the `X` vs the `XX` hypotheses (loosely speaking, male vs female) assumes equal efficiency between probes on chromosome 7 and chromosome X.
+We keep the same regions that Tapir uses by default (`cat resources/X_nonpar.txt` gives `chrX:2781480-155701382`; we use the same coordinates on chr7 too) <br>
+A quick intersection with markers in these regions (with `COMPASS-v1-hg38.bed`, provided by Arbor) with markers in Tapir gives: 28712 and 56910 loci for the X and the A, respectively
+this roughly 50% drop in SNP density is then used when we estimate likelihoods. See `$TAPIR/bin/estimateXPloidy.R`. We can consider using *all* of the autosomes, however that should be done empirically.
+
 
 ## Repeated measurements (merging runs)
 Tapir supports repeated measurements on a sample. <br>

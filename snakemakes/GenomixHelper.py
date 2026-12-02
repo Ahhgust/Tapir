@@ -23,6 +23,32 @@ class GenomixHelper:
         self.ROOT=os.path.abspath( os.path.join(current_basedir, "..") )
         self.config=config
 
+    def getArgument(self, arg, key):
+        """
+        takes in the name of a genomic tool (eg, gatk)
+        and returns the configuration value associated with said argument
+        unlike getParam, this does a naive return (ie, don't use this with variables that need any kind of interpolation)
+        """
+        
+        config=self.config
+        # the config file is structured as:
+        # gatkParams:
+        #    binary: 
+        if not arg.endswith("Params"):
+            arg += "Params"
+        
+        # looks for gatk
+        if arg not in config:
+            print("Failed to get the resource: ", arg, file=sys.stderr)
+            exit(1)
+        
+        # looks for the binary associated w/ gatk
+        if key not in config[arg]:
+            print("Failed to get the resource binary: ", arg, key, config[arg], file=sys.stderr)
+            exit(1)
+            
+        return config[arg][key]
+
 
     def getResources(self, arg):
         """
@@ -84,7 +110,7 @@ class GenomixHelper:
             else: # we have to assume that the user knows what they're doing
                 1
         elif i==0:
-            print("Leading whitespace found with: ", prog, "Please tix this", sep="\n", file=sys.stderr)
+            print("Leading whitespace found with: ", prog, "Please fix this", sep="\n", file=sys.stderr)
             exit(1)
 
 

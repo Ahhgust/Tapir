@@ -1,7 +1,7 @@
 import glob, os, sys, re, time, gzip
 import GenomixHelper
 
-VERSION=0.322
+VERSION=0.324
 # See CHANGELOG.md for all changes
 
 ROOT=os.path.abspath(  os.path.join(workflow.current_basedir, ".."))
@@ -24,6 +24,7 @@ if i:
         print("--configfile argument is misspecified (?)", file=sys.stderr)
         exit(1) # 
     
+
 
 # GX provides an alternative way to get information from the config file.
 # In practice, it creates the illusion of full paths (when they are needed),
@@ -61,11 +62,20 @@ def removeTrailingSlash(s):
 SAMPLES=dict()
 OFFTARGETS=dict() # eg, UDIs that you extract but are not associated with a sample
 LIBRARIES=dict()
+ADAPTERS=list() # list of strings; length 1 or 2
 SAMPLESHEET=config["Samplesheet"]
 if "SampleSheet" in config:
     SAMPLESHEET=config["SampleSheet"]
 
 EXPERIMENT=""
+
+READMERGER=""
+if "ReadMerger" in config and config["ReadMerger"] is not None:
+    READMERGER=config["ReadMerger"].strip().upper()
+    if READMERGER != "LEEHOM":
+        print("leeHom is the only supported read merger.", READMERGER, file=sys.stderr)
+        exit(1)
+
     
 # TODO: ADD CHECK FOR FASTQ INPUT
 if not os.path.isdir(config["Bcldir"]) and "Fastqdir" not in config:
@@ -110,6 +120,7 @@ def parseSamplesheet(sheet):
     duptest= set()
     global EXPERIMENT
     global LIBRARIES
+    global ADAPTERS
     ret = "bcl2fastq" # default to bcl2fastq
     with open(sheet) as fh:
         for line in fh:
@@ -142,6 +153,38 @@ def parseSamplesheet(sheet):
                     print("Invalid bcl-convert setting. Tapir needs data separated by lane! Please set: NoLaneSplitting,FALSE", file=sys.stderr)
                     exit(1)
                 
+                if line.startswith("Adapter") or line.startswith("TrimAdapter") or line.startswith("MaskAdapter"):
+                    sp=line.split(",")
+                    if len(sp) < 2:
+                        print("Failed to parse the adapter from: ", line, sep="\n", file=sys.stderr)
+                        exit(1)
+                    adapt = sp[1]
+                    # some kits let you use a "+" sign to demarkate several adapters.
+                    # this will break leeHom, however. Better to disallow it.
+                    
+                    if len( set(adapt) - set("ACGT") ) > 0:
+                        print("Illegal characters found in : ", adapt, line, sep="\n", file=sys.stderr)
+                        exit(1)
+                    
+                    if sp[0].find("Read2") < 0: # Adapter1 (really, NOT adapter2)
+                        if len(ADAPTERS) ==0:
+                            ADAPTERS.append(adapt)
+                        elif len(ADAPTERS)==2: # adapter2 inferred before adapter1...
+                            ADAPTERS[0]=adapt
+                        else:
+                            print("Parsing error with adapter 1. See " , line, ADAPTERS, sep="\n", file=sys.stderr)
+                            exit(1)
+                    else: # definitely adapter2
+                        if len(ADAPTERS)==0:
+                            ADAPTERS.append("")
+                            ADAPTERS.append(adapt)
+                        elif len(ADAPTERS)==1:
+                            ADAPTERS.append(adapt)
+                        else:
+                            print("Parsing error with adapter 2: I see two Adapter 2s?  See " , line, sep="\n", file=sys.stderr)
+                            exit(1)
+
+                            
             elif getHeader and not getData:
                 getData=True
                 sp = line.split(",")
@@ -228,7 +271,6 @@ def parseSamplesheet(sheet):
     #    exit(1)
     #print(LIBRARIES)
     print( " ".join(duptest) , " are the samples in the sample sheet") 
-
     
     return ret
 
@@ -236,6 +278,7 @@ def isEmptyGzip(f):
     """
     returns True/False iff a gzipped file is "empty" (may have nonzero file size, but no contents)
     """
+    
     if os.path.getsize(f) == 0:
         return True
     h= gzip.open(f, "rb")
@@ -251,12 +294,12 @@ def parseFastqs(basedir):
     Input: a directory name with *.fastq.gz files AS MADE BY BCL2FASTQ2
     Output: none; updates the SAMPLES and OFFTARGETS data structures.
     """
-    
-    files=glob.glob(os.path.join(basedir, "*fastq.gz")) # note: later on we only consider read1 (_R1_). If there's a read2, the BWA will find it.
+    files=glob.glob(os.path.join(basedir, "*_R1_001.fastq.gz")) # note: later on we only consider read1 (_R1_). 
+    files.sort(key=lambda s: os.path.getsize(s), reverse=True) # low-rent way to start the largest files first (faster thruput)
     SAMPLENAME=[os.path.basename(x) for x in files]
-   
     global SAMPLES
     global OFFTARGETS
+    global READMERGER
     validFiles = []
     # makes a pairing; each sample name corresponds to 1+ lanes of data (novaseq S4 it's 4 lanes)
     # the sample name and lane information is determined by the fastq files. 
@@ -264,8 +307,7 @@ def parseFastqs(basedir):
     for x in SAMPLENAME:
         i += 1
         if re.match('.*_?.*_L\d+.*',x) is not None:
-            if x.find("_R2_") > -1: # we ignore read 2 (and test for its presence later on)
-                continue
+
             # bcl2fastq does not emit empty fastqs; bcl-convert does. This effectively skips the empties
             if isEmptyGzip(files[i]): # was x, but we need the path... TODO: double check w/ bcl-convert
                 continue
@@ -301,6 +343,10 @@ def parseFastqs(basedir):
             inner = d[samp]
             # adding: sampleindex,lane
             inner['lanes'].add(s[2])
+            # adds L001 and L101 ; merged reads are treated as quasi-lanes
+            if READMERGER=="LEEHOM":
+                inner['lanes'].add( "L1" + s[2][2:])
+                
             inner['sampleindex']= s[1]
             
             if d == OFFTARGETS:
@@ -308,8 +354,22 @@ def parseFastqs(basedir):
             else:
                 inner['dirname'] = samp
             
-            validFiles.append( os.path.join(basedir, x))
-    #print("ParseFastqs: ", basedir, "\n", validFiles)             
+            
+            if READMERGER=="LEEHOM":
+                # changes Fastqs/ to MergedFastqs/
+                outdir= os.path.join( os.path.dirname(basedir), "MergedFastqs")
+                validFiles.append( os.path.join(outdir, x))
+                idx=x.rfind("_R1_")
+                if idx < 3:
+                    print("Cannot happen!", x, file=sys.stderr)
+                    exit(1)
+                idx -= 3 # want the index of the lane idenfifier. eg,  _L001_R1_
+                otherfile=x[ 0: idx] + "1" + x[(idx+1):]
+                validFiles.append( os.path.join(outdir, otherfile) )
+            else:
+                validFiles.append( os.path.join(basedir, x))
+                
+
     return validFiles
 
 def aggregate_fastqs(wildcards):
@@ -371,7 +431,7 @@ def gather_all_reports(wildcards):
     parseFastqs(fqdir)
 
     files = []
-    
+
     for samp in SAMPLES.keys():
         files.extend( \
             expand("{outdir}/Sample_Data/{dirname}/{rundir}/Bams/{samplename}.la.md.bam", \
@@ -379,10 +439,9 @@ def gather_all_reports(wildcards):
         files.extend( \
             expand("{outdir}/Sample_Data/{dirname}/{rundir}/Reports/{samplename}.la.md.{suffix}", \
             outdir=wildcards.outdir, rundir=wildcards.rundir, dirname=samp, samplename=samp,\
-            suffix=["bqsr.demix.summary", "bqsr.sylph_summary", "r1_fastqc.zip", "flagstat", "samstats.cov"])) # bqsr plots summary removed; isn't always made; as samtools.cov file is made from the bqsr bam, the la.md.bqsr bam file is made, which is what we actually need
+            suffix=["bqsr.demix.detect", "bqsr.sylph_summary", "bqsr.sylph_assessed", "r1_fastqc.zip", "flagstat", "samstats.cov"])) # bqsr plots summary removed; isn't always made; as samtools.cov file is made from the bqsr bam, the la.md.bqsr bam file is made, which is what we actually need
             #mixure analysis, fastqc, samtools flagstat, samstats (coverage estimate), and bqsr-post hoc summary
-
-            
+    
     for samp in OFFTARGETS.keys():
         files.extend( \
             expand("{outdir}/Sample_Data/{dirname}/{rundir}/Bams/{samplename}.la.md.bam", \
@@ -570,9 +629,65 @@ def getLibrary(wildcards):
         return LIBRARIES[sn]
     return sn
 
+# This runs leeHom
+
+def getAdapterString(wildcards):
+    """
+    Helper function for merge_and_trim_reads
+    returns a leeHom-compliant set of flags specifying the adapter sequences
+    defaults to -auto (autodetect) if the sample sheet parsing was unsuccessful.
+    note --auto needs ~1M reads, and is a bit suboptimal.
+    """
+    global ADAPTERS
+    if len(ADAPTERS)==2:
+        return "-f " + ADAPTERS[0] + " -s " + ADAPTERS[1]
+    elif len(ADAPTERS)==1:
+        return "-f " + ADAPTERS[0] + " -s " + ADAPTERS[0]
+    return "-auto"
+
+rule merge_and_trim_reads:
+    input:
+        fqi1="{dir}/Fastqs/{fprefix}_L0{lane}_R1_001.fastq.gz"
+    output: # supports at most 99 lanes. L002 -> L102 (merged) and L002 (unmerged); 
+        m=temp("{dir}/MergedFastqs/{fprefix}_L1{lane}_R1_001.fastq.gz"),
+        fqo1=temp("{dir}/MergedFastqs/{fprefix}_L0{lane}_R1_001.fastq.gz"),
+        fqo2=temp("{dir}/MergedFastqs/{fprefix}_L0{lane}_R2_001.fastq.gz")
+    wildcard_constraints:
+        lane="\d\d"
+    threads: GX.getArgument("leeHomParams", "threads")
+    log:
+       "{dir}/Logs/{fprefix}_L0{lane}.log"
+    params:
+        adapterstring=getAdapterString,
+        binary=GX.getBinary("leeHom"),
+        xtra=GX.getArgument("leeHomParams", "xtra")
+    run:
+        read1=input[0]
+        i=read1.rindex("_R1_") # guaranteed to exist, given {input}
+        read2=read1[0:i] + "_R2_" + read1[(i+4):]
+        oarg=""
+        if os.path.isfile(read2):
+            oarg="-fq2 " + read2
+        shell(    
+            """
+            {params.binary} {params.adapterstring} -t {threads} {params.xtra} -fq1 {input.fqi1} {oarg} \
+             -fqope1 {output.fqo1} -fqope2 {output.fqo2} -fqose {output.m} \
+             -fqosef /dev/null -fqope1f /dev/null -fqope2f /dev/null &> {log}
+            """
+        )
+
+def getBwaRead(wildcards):
+    global READMERGER
+    
+    if READMERGER=="LEEHOM":
+        return f"{wildcards.outdir}/Run_Fastqs/{wildcards.rundir}/MergedFastqs/{wildcards.samplename}_{wildcards.sampleindex}_{wildcards.lane}_R1_001.fastq.gz"
+        
+    return f"{wildcards.outdir}/Run_Fastqs/{wildcards.rundir}/Fastqs/{wildcards.samplename}_{wildcards.sampleindex}_{wildcards.lane}_R1_001.fastq.gz"
+    
 rule bwa_mem_map:
     input:
-        fq="{outdir}/Run_Fastqs/{rundir}/Fastqs/{samplename}_{sampleindex}_{lane}_R1_001.fastq.gz",
+        #fq="{outdir}/Run_Fastqs/{rundir}/Fastqs/{samplename}_{sampleindex}_{lane}_R1_001.fastq.gz",
+        fq=getBwaRead,
         samplesheet="{outdir}/Run_Fastqs/{rundir}/SampleSheet.csv" # builds dependency to gather_fastqs
     output:
         bam=temp("{outdir}/Sample_Data/{dirname}/{rundir}/Bams/{samplename}_{sampleindex}_{lane}.bam") # note; no indexing required.
@@ -591,7 +706,10 @@ rule bwa_mem_map:
         library=getLibrary 
     run:
         read1=input[0]
-        read2=input[0].replace('_R1_','_R2_')
+        #read2=input[0].replace('_R1_','_R2_') # potential bugfix. you want to search from right to left...
+        i=read1.rindex("_R1_") # guaranteed to exist, given {input}
+        read2=read1[0:i] + "_R2_" + read1[(i+4):]
+        
         
         # limited support for single-end reads
         if not os.path.isfile(read2):
@@ -645,31 +763,62 @@ rule merge_and_leftalign_bams:
 rule metagenomic_profile_sylph:
     input:
         "{outdir}/Sample_Data/{dirname}/{rundir}/Bams/{samplename}.la.md.bqsr.bam"
-    output: "{outdir}/Sample_Data/{dirname}/{rundir}/Reports/{samplename}.la.md.bqsr.sylph_profile"
+    output: 
+        profile="{outdir}/Sample_Data/{dirname}/{rundir}/Reports/{samplename}.la.md.bqsr.sylph_profile",
+        assessed="{outdir}/Sample_Data/{dirname}/{rundir}/Reports/{samplename}.la.md.bqsr.sylph_assessed",
+        viable="{outdir}/Sample_Data/{dirname}/{rundir}/Reports/{samplename}.la.md.bqsr.sylph_viable"
     params:
-        binary=GX.getBinary("sylph"),
+        binary=GX.getParam("sylph", "binary"),
         sylphdb=GX.getParam("sylph", "db"),
-        sylphparams=GX.getParam("sylph", "profileparams"), 
-        samtools=samtools,
-        samflags=GX.getParam("sylph", "samflags")
+        sylphdb2=GX.getParam("sylph", "db2"),
+        sylphviablefilter=GX.getArgument("sylph", "filter_viable"),
+        sylphusedfilter=GX.getArgument("sylph", "filter_assessed"),
+        samtools=samtools
     log:
         "{outdir}/Sample_Data/{dirname}/{rundir}/Logs/{samplename}.sylph_profile.log"  
+# Okay, this is a beast
+# The short of it; sylph scales poorly with the number of reads
+# General advice is to map things against the human genome, and don't both showing sylph those things that map well
+# This does just that, but it reads/decompresses the bam once. To make things simple, I just give it read1
+# It first removes just bad reads (sylphviablefilter)
+# and we keep a tally of how many "good" reads we have (viable)
+# we then take reads that either don't map, or don't map well
+# and we count how many we have (assessed; subset of viable)
+# and we pass these same reads to sylph.
+# sylph then estimates the percent of various taxa (note -u flag; percents do not sum to 1.0 on purpose)
     shell:
-        "({params.samtools} view {params.samflags} -u {input} | \
-        {params.samtools} fastq -1 /dev/stdout -2 /dev/null -0 /dev/null - | \
-        {params.binary} profile {params.sylphdb} {params.sylphparams} -r /dev/stdin > {output} ) 2> {log}"
+        """
+        {params.samtools} view {params.sylphviablefilter} -u {input} \
+        | tee >({params.samtools} view -c - > {output.viable}) \
+        | tee >({params.samtools} view -c {params.sylphusedfilter} - > {output.assessed}) \
+        | {params.samtools} view -u {params.sylphusedfilter} - \
+        | {params.samtools} fasta -o /dev/stdout - \
+        | {params.binary} profile {params.sylphdb} {params.sylphdb2} -u -r /dev/stdin > {output} 2> {log}
+        wait
+        """
 
 
 rule summarize_sylph:
     input:
-        "{outdir}/Sample_Data/{dirname}/{rundir}/Reports/{samplename}.la.md.bqsr.sylph_profile"
+        profile="{outdir}/Sample_Data/{dirname}/{rundir}/Reports/{samplename}.la.md.bqsr.sylph_profile",
+        assessed="{outdir}/Sample_Data/{dirname}/{rundir}/Reports/{samplename}.la.md.bqsr.sylph_assessed",
+        viable="{outdir}/Sample_Data/{dirname}/{rundir}/Reports/{samplename}.la.md.bqsr.sylph_viable"
+        
     output: "{outdir}/Sample_Data/{dirname}/{rundir}/Reports/{samplename}.la.md.bqsr.sylph_summary"
     log:
         "{outdir}/Sample_Data/{dirname}/{rundir}/Logs/{samplename}.sylph_summary.log"  
+# reduces things to three numbers; how many "good reads" (assessed, count, R1)
+# how many reads that may be microbial (viable, these are good and don't map or map poorly, R2)
+# and what fraction of the viable reads are microbial (F)
+# IMO, take F*(R1/R2) as the microbial fraction of the sample
     shell:
         """
-        echo -ne "PercentMicrobial\t" > {output}
-        cut -f4 {input} | awk '{{sum += $1}} END {{print sum}}' >> {output} 2> {log}
+        echo -ne "UnnormalizedPercentMicrobial\t" > {output} 2> {log}
+        cut -f4 {input.profile} | awk '{{sum += $1}} END {{print sum}}' >> {output} 2> {log}
+        echo -ne "AssessedReadCount\t" >> {output} 2> {log}
+        cat {input.assessed} >> {output} 2> {log}
+        echo -ne "ViableReadCount\t" >> {output} 2> {log}
+        cat {input.viable} >> {output} 2> {log}
         """
 
 
@@ -710,9 +859,10 @@ rule make_bam_samstats:
         "{outdir}/Sample_Data/{dirname}/{rundir}/Logs/{samplename}.la.md.samstats.log"
     params:
         binary=GX.getBinary("samstats"),
+        xtra=GX.getParam("samstats", "xtra"),
         panel=GX.getParam("samstats", "panel")
     shell:
-        "{params.binary} {input} {params.panel} > {output} 2> {log}"
+        "{params.binary} {params.xtra} {input} {params.panel} > {output} 2> {log}"
 
 rule make_bam_cov:
     input:
@@ -730,28 +880,30 @@ rule bam_estimate_mix:
     input:
         "{outdir}/Sample_Data/{dirname}/{rundir}/Bams/{samplename}.la.md.bqsr.bam"
     output:
-        "{outdir}/Sample_Data/{dirname}/{rundir}/Reports/{samplename}.la.md.bqsr.demix"
+        "{outdir}/Sample_Data/{dirname}/{rundir}/Reports/{samplename}.la.md.bqsr.demix.detect",
+        "{outdir}/Sample_Data/{dirname}/{rundir}/Reports/{samplename}.la.md.bqsr.demix.mf"
     log:
-        "{outdir}/Sample_Data/{dirname}/{rundir}/Logs/{samplename}.la.md.mf.bqsr.log"
-    params:
+        "{outdir}/Sample_Data/{dirname}/{rundir}/Logs/{samplename}.la.md.bqsr.demix.log"
+    params: # v.15 writes two files; takes in an output prefix.
+        prefix="{outdir}/Sample_Data/{dirname}/{rundir}/Reports/{samplename}.la.md.bqsr.demix",
+        xtra=GX.getParam("demixtify", "xtra"),
         binary=GX.getBinary("demixtify"),
         panel=GX.getParam("demixtify", "panel")
-    threads: 
-        config["demixtifyParams"]["threads"]
     shell:
-        "{params.binary} -t {threads} -b {input} -v  {params.panel} > {output} 2> {log}"
+        "{params.binary} DESCRIBE,DETECT {params.xtra} -b {input} -v {params.panel} -S {params.prefix} 2> {log}"
     
-rule mix_summary:
-    input:
-        "{outdir}/Sample_Data/{dirname}/{rundir}/Reports/{samplename}.la.md.bqsr.demix"
-    output:
-        "{outdir}/Sample_Data/{dirname}/{rundir}/Reports/{samplename}.la.md.bqsr.demix.summary"
-    log:
-        "{outdir}/Sample_Data/{dirname}/{rundir}/Logs/{samplename}.la.md.mf.bqsr.summary.log"
-    params:
-        binary=GX.getSummarizer("demixtify")
-    shell:
-        "{params.binary} {input} > {output} 2> {log}"
+    
+# rule mix_summary:
+    # input:
+        # "{outdir}/Sample_Data/{dirname}/{rundir}/Reports/{samplename}.la.md.bqsr.demix"
+    # output:
+        # "{outdir}/Sample_Data/{dirname}/{rundir}/Reports/{samplename}.la.md.bqsr.demix.summary"
+    # log:
+        # "{outdir}/Sample_Data/{dirname}/{rundir}/Logs/{samplename}.la.md.mf.bqsr.summary.log"
+    # params:
+        # binary=GX.getSummarizer("demixtify")
+    # shell:
+        # "{params.binary} {input} > {output} 2> {log}"
 
 # note: as written, this cannot be applied to the off-target bams. 
 rule fastqc:
@@ -849,6 +1001,26 @@ rule plot_gatk_bqsr:
         {params.binary} --java-options {config[gatkParams][javaoptions]} BaseRecalibrator {params.args} -R {params.ref} -O {output.posthoc_file} -I {input.bam} --known-sites {params.mask} &> {log}
         {params.binary} --java-options {config[gatkParams][javaoptions]} AnalyzeCovariates --QUIET --before {input.recal_file} --after {output.posthoc_file} --plots {output.report} &>> {log}
         """    
+
+# optional bam filtering.
+# by default, envokes samtools view -e (though other flags/options may be used)
+rule filter_bam:
+    input:
+        bam="{outdir}/Sample_Data/{dirname}/{rundir}/Bams/{samplename}.{suffix}.bam"
+    output:
+        bam="{outdir}/Sample_Data/{dirname}/{rundir}/Bams/{samplename}.{suffix}.sfilt.bam"
+    log:
+        "{outdir}/Sample_Data/{dirname}/{rundir}/Logs/{samplename}.{suffix}.sfilt.log"
+    threads: 
+        config["samtoolsParams"]["samtoolsThreads"]
+    params:
+        binary=GX.getParam("samtools", "binary"),
+        filt=config["samtoolsParams"]["filter"]
+    shell:
+        """
+        {params.binary} view -@ {threads} {params.filt} -b -o {output.bam} {input.bam} &> {log}
+        {params.binary} index -@ {threads} {output.bam} &>> {log}
+        """
   
 
 # for reproducibility

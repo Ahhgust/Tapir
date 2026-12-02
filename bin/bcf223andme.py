@@ -9,6 +9,7 @@
 # One, it makes sense to do, and two, you can get (haploid) X calls
 # showing up on the autosomes, which also breaks many bcftools routines.
 # Updated 6.18.25 to also produce a VCF file (filtered, as per the 23andmefile)
+# Update 11.23.26 ; can now filter (remove, -f) A/T and C/G polymorphisms (as these are wildcards in gedmatch).
 
 import sys
 import argparse
@@ -16,7 +17,7 @@ import gzip
 import math
 
 EPSILON=0.0001
-VERSION=0.001
+VERSION=0.002
 # Note that gnomad includes some rather exotic populations. (eg, Amish). 
 # We probably shouldn't be using too many isolated populations to estimate Theta... for now, we're sticking with admixed and/or more traditional population groups
 # see: https://gnomad.broadinstitute.org/news/2023-11-genetic-ancestry/ to see what these labels mean
@@ -142,6 +143,7 @@ parser.add_argument('-v', '--vcf', dest='V', action='store_true', help="Writes a
 parser.add_argument('-d', '--summary_digest', dest='D', default="", help="Writes a set of summary statistics to the specified file")
 
 
+parser.add_argument('-f', '--remove_strand_flips', dest='F', action='store_true', help="Removes A/T and G/C transversions (ie, sites that may be strand-flips on a microarray)")
 parser.add_argument('-q', '--min_quality', dest='Q', type=int, help="The minimum genotype quality (second-lowest PL tag value); use with BCFtools", default=-1)
 parser.add_argument('-p', '--min_posterior', dest='P', type=float, help="The minimum genotype posterior probability (taken as the max GQ value); use w/ GLIMPSE2", default=-1.)
 parser.add_argument('-b', '--min_bayes_factor', dest='B', type=float, help="The minimum Bayes factor (requires allele frequency estimates; taken as max posterior odds / corresponding genotype's prior odds); use w/ GLIMPSE2", default=-1.)
@@ -266,7 +268,27 @@ for line in sys.stdin:
                 continue
             if len(alleles)==2 and len(alleles[1])>1:
                 continue       
-
+        
+        # in GEDmatch A/T and C/G sites are wildcards. (apparently they always match, regardless of the genotype)
+        # since we emit a few too many sites anyway, this is a handy filter 
+        # https://dna-explained.com/2015/01/05/anzick-matching-update/ is one example 
+        # (yes there are cooler ways to code the below. no, I did not use them)
+        if flags.F:
+            # A/T transversions are problematic with microarrays
+            if alleles[0] == 'A':
+                if alleles[1]=='T':
+                    continue
+            elif alleles[0] == 'T':
+                if alleles[1]=='A':
+                    continue
+            # as are C/G ; as they're transversions, relatively few sites fall into this class.       
+            elif alleles[0] == 'C':
+                if alleles[1]=='G':
+                    continue
+            elif alleles[0] == 'G':
+                if alleles[1]=='C':
+                    continue
+            
 
         # sanity test.
         if flags.L:

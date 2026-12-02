@@ -1,4 +1,4 @@
-Version: "v.23"
+Version: "v.242"
 # EXPERIMENTAL!!
 # This config is highly experimental. Use at your own risk.
 # In this, we attempt to leverage >=30bp reads (as opposed to 40bp in all other configs)
@@ -6,6 +6,13 @@ Version: "v.23"
 # note bwa: xtra and (-k 19 -> -k 14)
 # sylph samflags (both reduce the read size to 30bp)
 # Changelog:
+# 12/2026
+# Added Leehom support; made SNP filtering more stringent (so as to get under a new cap of 20Mb). 
+# 11/2026
+# upgraded to demix .15 (which happens to play nice with the compass panel. good thing!)
+# updated samStats (script and interface)
+# update ploidy estimator to take arguments. 
+# update to samstats
 # 10/2026
 # Add sylph support
 # 10/2025
@@ -42,7 +49,9 @@ Bcldir: ""
 
 # If not set on the command line, this comes from the "Experiment name" field in the sample sheet
 Experiment: ""
-
+#Only acceptable read merger at present.
+# set to an empty string if none.
+ReadMerger: "leeHom"
 
 # Needed for parsing FASTQs
 Reads: "Fastqs/*R1*fastq*"
@@ -64,7 +73,7 @@ Samplename: ""
 Suffix: "la.md.bqsr"
 
 # Treatments to the FINAL bam file. At a minimum, merged, and duplicate reads re-marked
-Treatment: "merged.md"
+Treatment: "merged.md.sfilt"
 
 # performance enhancement; write temporary files to local disk (ideally, NVME drives)
 # the current systems mount an entire drive to /tmp
@@ -111,7 +120,7 @@ samtoolsParams:
     binary: "samtools"
     sortMem: "50G"
     samtoolsThreads: 4
-    filter: "-e 'sclen/qlen<0.20 && qlen > 29'"'" # used to filter bams; Note the use of single quotes!!
+    filter: "-e 'sclen/qlen<0.20 && qlen > 29'" # used to filter bams; Note the use of single quotes!!
     mem_mb_sort: 200000 # sort SORT alone; 50Gb * 4 threads
 
 sambambaParams:
@@ -128,10 +137,10 @@ gatkParams:
     bqsrmask: "resources/atlas.excludesites.bed.gz"
 
 demixtifyParams:
-    binary: "bin/demix"
-    summarizer: "bin/mfPretty.R" # pretties up the output...
-    panel: "resources/GSA-24v3-0_A2.hg38.gnomadannos.autos.sites2include.justafs.bcf" # suitable for mixture detection. less so for deconv.
-    threads: 4
+    binary: "bin/demix_15" # v0.15 demixtify 
+    summarizer: "bin/mfPretty.R" # pretties up the output... at present, not used.
+    xtra: "-q 20 -c 0.20 -z 40 " # mapq 20; at most 20% softclipped ; 40 bp reads 
+    panel: "resources/lowfstPanel.5bpindelGap.10maf.0.05maxfst.biallelic.sites2include.fsts.bcf" # v.15; low fst panel 
   
 # for identifying matchiness  
 # this work is also shelved; using a stringent Bayes factor threshold tends to make (nearly all) matchiness problems go away.
@@ -180,17 +189,20 @@ glimpse2Params:
     reference_database_prefix_chrX: "resources/chrX/glimpse2/reference_panel/split/2.0"
     threads: 40
 
+# viable: # Reads capable of metagenomic classification: just consider read 1; no sup or alt alignments.
+# assessed: # only give sylph reads likely to be microbial; unmapped or poorly mapped
+# NOTE read length of 30! (normally this is 40)
 sylphParams:
     binary: "bin/sylph"
-    samflags: "-F 2944 -e 'length(seq) > 29'" # ignore read 2, secondary/sup alignments, failed QC ; (keeps PCR dupes!) plus reads only 29bp plus (see also samtoolsParams)
+    filter_viable: "-F 2432 -e 'length(seq) > 29'"
+    filter_assessed: " -e 'flag&4 || sclen/qlen>=0.20'"
     db: "resources/gtdb-r232-c200-dbv2.syl2db"
-    profileparams: "-u" # includes unknown (in our case human) sequences when estimating abundance (otherwise everything always totals to 100%!) 
-    
+    db2: "resources/fungi-refseq-2025-10-11-c200-dbv1.syl2db"  
   
-
 samstatsParams:
     binary: "bin/samStats.py" # uses the panel; computes stats at the sites in the panel; includes coverage/breadth/template lengths, read lengths
-    panel: "resources/gsa_24v3-0_A2.GRCh38.rand10k.bed"
+    panel: "resources/GSA-24v3-0_A2.hg38.gnomadannos.autos.sites2include.justafs.vcf.gz" # 586624 autosomal sites
+    xtra: "-s 0.20 -l 30" # only count reads iff softclipping <20% and query length>=30 (NOTE NOT 40!!)
     summarizer: "bin/samstats2cov.R" # provides a more succinct summary of the samstats file.
 
 # Note that the X/autosomes regions are parallel (same coordinates, different chromosomes)
@@ -201,6 +213,9 @@ sexchromosomeParams:
     aregion: "resources/7_matching_X.txt"
     yloci: "resources/Poznik.YChromCallable.hg38.bed"
     xestimator: "bin/estimateXPloidy.R"
+    mapq: "20"
+    xestimator_extra: "" # additional arguments passed to estimateXPloidy.R (likely needed for enrichment panels)
+    yestimator_extra: "" # not used (yet)
     samflags: "3968" # excludes reads if any bit set: see https://broadinstitute.github.io/picard/explain-flags.html
 
 bcf223andmeParams:
@@ -209,7 +224,12 @@ bcf223andmeParams:
     annotationsfile: "resources/hgdp1kgp_autos_sites.filtered.SNV_INDEL.phased.shapeit5.unrelateds.nopp.gnomad3_1_2anno.hg19.vcf.gz" # population allele frequencies (hg19) come 
     annotations: "AF_nfe,AF_fin,AF_afr,AF_ami,AF_eas,AF_sas,AF_amr,AF_asj,AF_mid" # add allele frequency information the the following populations.
     bcffilt: "" # only used when making the "SNP" files. Additional arguments to bcftools can be placed here.
-    glimpse2: "-x -b 100 -p 0.99" # (bcf223andme.py) filters for glimpse2; Include the X; Bayes Factor > 100; Genotype Posterior > 0.99
-    bcftools: "-x -q 20" # (bcf223andme.py)  filters for bcftools; Include the X; Genotype quality >= 20
+    glimpse2: "-x -b 100 -p 0.99 -F 0.01 -f " # (bcf223andme.py) filters for glimpse2; Include the X; Bayes Factor > 100; Genotype Posterior > 0.99 ; 1%MAF in all pops;  no flips
+    bcftools: "-x -q 20 -F 0.01 -f " # (bcf223andme.py)  filters for bcftools; Include the X; Genotype quality >= 20 ; 1%MAF in all pops;  no flips
+    
+leeHomParams:
+    binary: "bin/leeHomAVX" # note; needs a CPU that isn't ancient. can also use leeHom (older version of the tool; no AVX needed)
+    xtra: "--gzlevel 1 --ancientdna" # these files are marked as temp(); ~50% speedup if you minimize compression (though I guess you could put... 0?)
+    threads: 4
     
     

@@ -4,6 +4,7 @@ import pysam
 import sys
 import os
 import argparse
+import gzip
 
 MAX_DEPTH=512
 MAX_READLEN=351
@@ -43,6 +44,9 @@ def main(args):
     parser.add_argument('-r', '--reference', dest='R', help="The reference sequence (fasta). Necessary for CRAM files", default="")
     parser.add_argument('-V', '--very_verbose', dest='VV', help="Very Verbose option; prints raw stats, not marginals; includes duplicates", action='store_true')
     parser.add_argument('-m', '--mapping_quality', dest='M', help="Only retains reads with a minimum mapping quality of Q in the final output", type=int, default=20)
+    parser.add_argument('-s', '--softclipping_maximum', dest='S', help="Removes reads with more than sclen/qlen soft clipping", type=float, default=0.20)
+    parser.add_argument('-l', '--minimum_length', dest='L', help="Removes reads shorter than X (removes qlen<X)", type=int, default=40)
+
 
     results = parser.parse_known_args(args[1:])[0]
     argv = parser.parse_known_args(args)[1]
@@ -66,17 +70,45 @@ def main(args):
     
 
     regions = list()
-    with open(bed, "r") as fh:
-        for line in fh:
-            sp = line.rstrip().split("\t")
-            if len(sp) < 3:
-                if len(sp):
-                    print("Unexpected line: ", line, file=sys.stderr)
-
+    # 11/13/2026
+    # supports reading BED or VCF or VCF.gz
+    
+    if bed.endswith(".gz"):
+        fh=gzip.open(bed, "rt")
+    else:
+        fh=open(bed, "r")
+    
+    first=True
+    vcf=False
+    for line in fh:
+        if first:
+            if line.startswith("##fileformat=VCF"):
+                vcf=True
+                
+                # scroll past the rest of the header...
+                while True:
+                    line=fh.readline()
+                    if line.startswith("#CHROM"):
+                        break
+                
+            first=False
+            if vcf:
                 continue
             
+        sp = line.rstrip().split("\t")
+        if len(sp) < 3:
+            if len(sp):
+                print("Unexpected line: ", line, file=sys.stderr)
+            continue
+            
+        # assumes all records and 1-base (snps only, yo) 
+        if vcf:
+            regions.append( (sp[0], int(sp[1])-1, int(sp[1])) )
+        else:
             regions.append( (sp[0], int(sp[1]), int(sp[2])))
-
+        
+    fh.close()
+    
     if bam.endswith(".cram"):
         if results.R == "":
             print("CRAM detected; I need a reference filename to work!", file=sys.stderr)
@@ -115,7 +147,17 @@ def main(args):
             
             if c.query_name in readnames:
                 continue
-
+                
+            # 11/13/2026
+            # sclen (samtools view speak; soft clip length)
+            sclen= sum(length for op, length in (c.cigartuples or []) if op == 4)
+            # qlen (samtools view speak)
+            qlen=max(c.query_length, 1) 
+            #print(sclen, qlen, c)
+            
+            if qlen < results.L or sclen/qlen >= results.S:
+                continue
+            
             readnames.add(c.query_name) #ignore overlapping reads
 
             if (c.is_paired and not c.is_proper_pair) or c.is_qcfail or c.query_name is None: # bugfix AW 1/14/2026. now works w/ single-end reads
@@ -137,7 +179,10 @@ def main(args):
                 readLens[nbases]+=1
 
                 tlen = abs( c.template_length )
-                                
+                # 11/11/2026; additional bugfix. assume single-end reads are merged.
+                if (tlen==0):
+                    tlen=nbases
+                    
                 if tlen > MAX_TLEN:
                     maxTLen= tlen = MAX_TLEN
                 elif tlen > maxTLen:

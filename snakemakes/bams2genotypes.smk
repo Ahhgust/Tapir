@@ -1,7 +1,7 @@
 import glob, os, sys, re, time, gzip
 import GenomixHelper
 
-VERSION=0.322
+VERSION=0.323
 # Changelog:
 # See CHANGELOG.md for all changes
 
@@ -50,7 +50,8 @@ suffix=config["Suffix"]
 
 treatment=config["Treatment"]
 
-
+# samtools binary
+samtools=GX.getParam("samtools", "binary")
 
 # be default, it assumes you're in the directory of some sample within some experiment
 # in which case, the samplename is the name of the directory
@@ -74,11 +75,13 @@ def bamGenerator(wildcards):
     bams = expand("{samplename}.{suffix}.{treat}.bam", samplename=sampleName, suffix=suffix, treat=treatment)
     # additional summaries of the BAM file
     bams.extend( \
-        expand("Final_Reports/{samplename}.{suffix}.{treat}.demix.summary", samplename=sampleName, suffix=suffix, treat=treatment) )
+        expand("Final_Reports/{samplename}.{suffix}.{treat}.demix.detect", samplename=sampleName, suffix=suffix, treat=treatment) )
     bams.extend( \
         expand("Final_Reports/{samplename}.{suffix}.{treat}.samstats.cov", samplename=sampleName, suffix=suffix, treat=treatment) )
     bams.extend( \   
          expand("Final_Reports/{samplename}.{suffix}.{treat}.flagstat", samplename=sampleName, suffix=suffix, treat=treatment) )
+    bams.extend( \   
+         expand("Final_Reports/{samplename}.{suffix}.merged.md.sylph_summary", samplename=sampleName, suffix=suffix, treat=treatment) )
     return bams
 
 
@@ -353,17 +356,15 @@ rule get_x_ploidy:
         aregion=GX.getParam("sexchromosomeParams", "aregion"),
         xregion=GX.getParam("sexchromosomeParams", "xregion"),
         binary=GX.getParam("sexchromosomeParams", "xestimator"),
+        mq=GX.getParam("sexchromosomeParams", "mapq"),
+        xtra=GX.getParam("sexchromosomeParams", "xestimator_extra"), # added to let us sidestep assuming equal sequencing efficiency between the X and the A
         flags=GX.getParam("sexchromosomeParams", "samflags") # removes duplicates, read 2 (if it exists), secondary maps and fails QC
     shell: 
         """
         xreg=`cat {params.xregion}`
         areg=`cat {params.aregion}`
         
-        #xreads=`{params.samtoolsbinary} view -q 20 -c -F {params.flags} {input} $xreg`
-        #areads=`{params.samtoolsbinary} view -q 20 -c -F {params.flags} {input} $areg`
-        #{params.binary} $areads $xreads > {output} 2> {log}
-        
-        {params.binary} `{params.samtoolsbinary} view -q 20 -c -F {params.flags} {input} $areg` `{params.samtoolsbinary} view -q 20 -c -F {params.flags} {input} $xreg` > {output} 2> {log}
+        {params.binary} `{params.samtoolsbinary} view -q {params.mq} -c -F {params.flags} {input} $areg` `{params.samtoolsbinary} view -q {params.mq} -c -F {params.flags} {input} $xreg` {params.xtra} > {output} 2> {log}
         """    
 
 
@@ -384,7 +385,7 @@ rule bcftools_genotype_x:
         binary=bcftools,
         panel=GX.getParam("bcftools", "xpanel"),
         mpileopt=config["bcftoolsParams"]["mpileup_options"]
-    shell: # needs testing. I may have to specify the sex, then provide a ploidy file.
+    shell: # 
         """
         ploidy=`cut -f4 {input.ploidy}`
         ({params.binary} mpileup {params.mpileopt} --fasta-ref {params.ref} -r chrX {input.bam} |\
@@ -582,9 +583,10 @@ rule make_bam_samstats:
         "Logs/{samplename}.{suffix}.{treat}.samstats.log"
     params:
         binary=GX.getBinary("samstats"),
+        xtra=GX.getParam("samstats", "xtra"),
         panel=GX.getParam("samstats", "panel")
     shell:
-        "{params.binary} {input} {params.panel} > {output} 2> {log}"
+        "{params.binary} {params.xtra} {input} {params.panel} > {output} 2> {log}"
 
 rule make_bam_cov:
     input:
@@ -602,28 +604,29 @@ rule bam_estimate_mix:
     input:
         "{samplename}.{suffix}.{treat}.bam"
     output:
-        "Final_Reports/{samplename}.{suffix}.{treat}.demix"
+        "Final_Reports/{samplename}.{suffix}.{treat}.demix.detect",
+        "Final_Reports/{samplename}.{suffix}.{treat}.demix.mf" # back-compatible output (needed for deconvolution)
     log:
-        "Logs/{samplename}.{suffix}.{treat}.mf.log"
-    params:
+        "Logs/{samplename}.{suffix}.{treat}.demix.log"
+    params: # v.15 writes two files; takes in an output prefix.
+        prefix="Final_Reports/{samplename}.{suffix}.{treat}.demix",
+        xtra=GX.getParam("demixtify", "xtra"),
         binary=GX.getBinary("demixtify"),
         panel=GX.getParam("demixtify", "panel")
-    threads: 
-        config["demixtifyParams"]["threads"]
     shell:
-        "{params.binary} -t {threads} -b {input} -v  {params.panel} > {output} 2> {log}"
+        "{params.binary} DESCRIBE,DETECT {params.xtra} -b {input} -v {params.panel} -S {params.prefix} 2> {log}"
     
-rule mix_summary:
-    input:
-        "Final_Reports/{samplename}.{suffix}.{treat}.demix"
-    output:
-        "Final_Reports/{samplename}.{suffix}.{treat}.demix.summary"
-    log:
-        "Logs/{samplename}.{suffix}.{treat}.mf.summary.log"
-    params:
-        binary=GX.getSummarizer("demixtify")
-    shell:
-        "{params.binary} {input} > {output} 2> {log}"
+# rule mix_summary:
+    # input:
+        # "Final_Reports/{samplename}.{suffix}.{treat}.demix"
+    # output:
+        # "Final_Reports/{samplename}.{suffix}.{treat}.demix.summary"
+    # log:
+        # "Logs/{samplename}.{suffix}.{treat}.mf.summary.log"
+    # params:
+        # binary=GX.getSummarizer("demixtify")
+    # shell:
+        # "{params.binary} {input} > {output} 2> {log}"
         
 rule make_bam_flagstats:
     input:
@@ -639,3 +642,68 @@ rule make_bam_flagstats:
     shell:
         "{params.binary} flagstat -@ {threads}  {input} > {output} 2> {log}"
         
+
+# See https://sylph-docs.github.io/pre%E2%80%90built-databases/#database-descriptions
+# This is run in a way that is morally equivalent to using just read1 of the FASTQs.
+# using the BAM is handy in that the fastqs are already merged AND
+# you can remove certain nasties first.
+rule metagenomic_profile_sylph:
+    input:
+        "{samplename}.merged.md.bam",
+    output: 
+        profile="Final_Reports/{samplename}.merged.md.sylph_profile",
+        assessed="Final_Reports/{samplename}.merged.md.sylph_assessed",
+        viable="Final_Reports/{samplename}.merged.md.sylph_viable"
+    params:
+        binary=GX.getParam("sylph", "binary"),
+        sylphdb=GX.getParam("sylph", "db"),
+        sylphdb2=GX.getParam("sylph", "db2"),
+        sylphviablefilter=GX.getArgument("sylph", "filter_viable"),
+        sylphusedfilter=GX.getArgument("sylph", "filter_assessed"),
+        samtools=samtools
+    log:
+        "Logs/{samplename}.sylph_profile.log"  
+# Okay, this is a beast
+# The short of it; sylph scales poorly with the number of reads
+# General advice is to map things against the human genome, and don't both showing sylph those things that map well
+# This does just that, but it reads/decompresses the bam once. To make things simple, I just give it read1
+# It first removes just bad reads (sylphviablefilter)
+# and we keep a tally of how many "good" reads we have (viable)
+# we then take reads that either don't map, or don't map well
+# and we count how many we have (assessed; subset of viable)
+# and we pass these same reads to sylph.
+# sylph then estimates the percent of various taxa (note -u flag; percents do not sum to 1.0 on purpose)
+    shell:
+        """
+        {params.samtools} view {params.sylphviablefilter} -u {input} \
+        | tee >({params.samtools} view -c - > {output.viable}) \
+        | tee >({params.samtools} view -c {params.sylphusedfilter} - > {output.assessed}) \
+        | {params.samtools} view -u {params.sylphusedfilter} - \
+        | {params.samtools} fasta -o /dev/stdout - \
+        | {params.binary} profile {params.sylphdb} {params.sylphdb2} -u -r /dev/stdin > {output} 2> {log}
+        wait
+        """
+
+
+rule summarize_sylph:
+    input:
+        profile="Final_Reports/{samplename}.merged.md.sylph_profile",
+        assessed="Final_Reports/{samplename}.merged.md.sylph_assessed",
+        viable="Final_Reports/{samplename}.merged.md.sylph_viable"
+        
+    output: "Final_Reports/{samplename}.merged.md.sylph_summary"
+    log:
+        "Logs/{samplename}.sylph_summary.log"  
+# reduces things to three numbers; how many "good reads" (assessed, count, R1)
+# how many reads that may be microbial (viable, these are good and don't map or map poorly, R2)
+# and what fraction of the viable reads are microbial (F)
+# IMO, take F*(R1/R2) as the microbial fraction of the sample
+    shell:
+        """
+        echo -ne "UnnormalizedPercentMicrobial\t" > {output} 2> {log}
+        cut -f4 {input.profile} | awk '{{sum += $1}} END {{print sum}}' >> {output} 2> {log}
+        echo -ne "AssessedReadCount\t" >> {output} 2> {log}
+        cat {input.assessed} >> {output} 2> {log}
+        echo -ne "ViableReadCount\t" >> {output} 2> {log}
+        cat {input.viable} >> {output} 2> {log}
+        """
