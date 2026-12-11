@@ -11,6 +11,13 @@ Installation involves three steps, which are as follows:
 -  [**NextSeq support**](#nextseq-support) Tapir supports Illumina's NextSeq (beta)
     - bcl-convert *may* have to be (re)installed. See notes below.
 
+## Install (apptainer, experimental)
+
+Tapir is available through apptainer. Let's start by downloading the image file:
+[tapir.sif](https://www.dropbox.com/scl/fi/7mqfunu920mqtokfbg370/tapir.sif?rlkey=7h55cmjbxrdcwr0v6vx96wb79&dl=1)
+
+
+
 ## Install
 
 Tapir uses many large files. Because I'm ~~cheap~~ a fan of reproducible science, the largest of these files are stored on [zenodo](https://zenodo.org/records/14171544). Note that the dropbox link should instead be used as it can/is patched.

@@ -2,6 +2,9 @@
 	### Beta changes (post-publication)
 # V0.324
 12/2026
+- demix upgrade
+  -  demixtify v.15 has been added; replaces v .1
+  -  this gives us 99% confidence intervals on the mixture proportion	
 - leeHom support
   -  Read merging with leeHom is now supported.
   -  Files marked as temp() (so as to reduce memory)

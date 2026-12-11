@@ -614,7 +614,7 @@ rule bam_estimate_mix:
         binary=GX.getBinary("demixtify"),
         panel=GX.getParam("demixtify", "panel")
     shell:
-        "{params.binary} DESCRIBE,DETECT {params.xtra} -b {input} -v {params.panel} -S {params.prefix} 2> {log}"
+        "touch {output}; {params.binary} DESCRIBE,DETECT {params.xtra} -b {input} -v {params.panel} -S {params.prefix} 2> {log}"
     
 # rule mix_summary:
     # input:

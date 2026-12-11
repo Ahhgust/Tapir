@@ -354,8 +354,8 @@ def parseFastqs(basedir):
             else:
                 inner['dirname'] = samp
             
-            
-            if READMERGER=="LEEHOM":
+            # TODO: comment out if this works. causes the checkpoint to be post-leeHom otherwise, which is a bottleneck.
+            if False and READMERGER=="LEEHOM":
                 # changes Fastqs/ to MergedFastqs/
                 outdir= os.path.join( os.path.dirname(basedir), "MergedFastqs")
                 validFiles.append( os.path.join(outdir, x))
@@ -683,11 +683,25 @@ def getBwaRead(wildcards):
         return f"{wildcards.outdir}/Run_Fastqs/{wildcards.rundir}/MergedFastqs/{wildcards.samplename}_{wildcards.sampleindex}_{wildcards.lane}_R1_001.fastq.gz"
         
     return f"{wildcards.outdir}/Run_Fastqs/{wildcards.rundir}/Fastqs/{wildcards.samplename}_{wildcards.sampleindex}_{wildcards.lane}_R1_001.fastq.gz"
+
+
+def getOtherBwaRead(wildcards):
+    global READMERGER
+    r2=f"{wildcards.outdir}/Run_Fastqs/{wildcards.rundir}/MergedFastqs/{wildcards.samplename}_{wildcards.sampleindex}_{wildcards.lane}_R2_001.fastq.gz"
+    if READMERGER=="LEEHOM":
+        # wildcards.lane = L001 ; L0?? -> unmerged results, L1?? -> merged read (no read 2)
+        # cannot us os.path.exists because, well, the file doesn't exist until it's been merged (so it doesn't exist yet)
+        if wildcards.lane.startswith("L0"):
+            return r2
+    elif os.path.exists(r2):
+        return r2
+    return []
     
 rule bwa_mem_map:
     input:
         #fq="{outdir}/Run_Fastqs/{rundir}/Fastqs/{samplename}_{sampleindex}_{lane}_R1_001.fastq.gz",
         fq=getBwaRead,
+        fq2=getOtherBwaRead,
         samplesheet="{outdir}/Run_Fastqs/{rundir}/SampleSheet.csv" # builds dependency to gather_fastqs
     output:
         bam=temp("{outdir}/Sample_Data/{dirname}/{rundir}/Bams/{samplename}_{sampleindex}_{lane}.bam") # note; no indexing required.
@@ -890,7 +904,7 @@ rule bam_estimate_mix:
         binary=GX.getBinary("demixtify"),
         panel=GX.getParam("demixtify", "panel")
     shell:
-        "{params.binary} DESCRIBE,DETECT {params.xtra} -b {input} -v {params.panel} -S {params.prefix} 2> {log}"
+        "touch {output} ; {params.binary} DESCRIBE,DETECT {params.xtra} -b {input} -v {params.panel} -S {params.prefix} 2> {log}"
     
     
 # rule mix_summary:
