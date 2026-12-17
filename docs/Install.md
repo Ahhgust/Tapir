@@ -14,7 +14,10 @@ Installation involves three steps, which are as follows:
 ## Install (apptainer, experimental)
 
 Tapir is available through apptainer. Let's start by downloading the image file:
-[tapir.sif](https://www.dropbox.com/scl/fi/7mqfunu920mqtokfbg370/tapir.sif?rlkey=7h55cmjbxrdcwr0v6vx96wb79&dl=1)
+[tapir.sif](https://www.dropbox.com/scl/fi/o4wzn63bmqitew0rfpdv4/tapir.sif?rlkey=s1ck0041krxzjpwviqj1zf5gl&dl=1)
+
+<br>
+Apptainer needs to be installed on your machine (through the usual channels; yum/apt/pacman)
 
 
 
